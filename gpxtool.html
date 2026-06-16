@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPX 轨迹查看器</title>
+  <style>
+    :root {
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      color: #172033;
+      --blue: #3b7dd8;
+      --green: #2db568;
+      --red: #e34b4b;
+      --border: #dce2ea;
+    }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #edf1f6; }
+    body { display: grid; grid-template-rows: auto 1fr auto; }
+    header {
+      z-index: 2; display: flex; align-items: center; gap: 10px; padding: 11px 16px;
+      border-bottom: 1px solid var(--border); background: rgba(255,255,255,.94);
+    }
+    h1 { margin: 0 auto 0 0; font-size: 17px; }
+    button {
+      padding: 8px 13px; border: 1px solid #b9c5d6; border-radius: 8px;
+      background: white; color: inherit; font: inherit; cursor: pointer;
+    }
+    button.primary { border-color: #2e6fc7; background: var(--blue); color: white; }
+    button:disabled { cursor: default; opacity: .45; }
+    #fileInput { display: none; }
+    main { position: relative; min-height: 0; }
+    canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+    canvas.dragging { cursor: grabbing; }
+    #empty {
+      position: absolute; inset: 22px; display: grid; place-content: center; gap: 10px;
+      border: 2px dashed #b8c4d4; border-radius: 16px; color: #6d7789;
+      text-align: center; pointer-events: none;
+    }
+    #empty strong { color: #172033; font-size: 20px; }
+    #empty.hidden { display: none; }
+    #legend {
+      position: absolute; top: 14px; right: 14px; display: none; gap: 13px;
+      padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px;
+      background: rgba(255,255,255,.94); font-size: 12px; pointer-events: none;
+    }
+    #legend.visible { display: flex; }
+    .legend-item { display: flex; align-items: center; gap: 5px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; }
+    #tooltip {
+      position: absolute; display: none; max-width: calc(100vw - 24px); padding: 8px 10px;
+      border-radius: 8px; background: rgba(23,32,51,.94); color: white;
+      box-shadow: 0 5px 20px rgba(16,24,40,.18); font-size: 12px; pointer-events: none;
+      white-space: nowrap;
+    }
+    footer {
+      min-height: 34px; padding: 7px 14px; border-top: 1px solid var(--border);
+      background: rgba(255,255,255,.94); color: #6d7789; font-size: 12px;
+    }
+    dialog {
+      width: min(440px, calc(100vw - 32px)); border: 0; border-radius: 12px;
+      padding: 0; box-shadow: 0 18px 60px rgba(15,23,42,.25);
+    }
+    dialog::backdrop { background: rgba(18,26,42,.42); }
+    .dialog-body { padding: 20px; }
+    .dialog-body h2 { margin: 0 0 14px; font-size: 18px; }
+    dl { display: grid; grid-template-columns: 70px 1fr; gap: 9px; margin: 0; }
+    dt { color: #6d7789; }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    .dialog-actions {
+      display: flex; justify-content: flex-end; padding: 12px 20px;
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="title">GPX 轨迹查看器</h1>
+    <input id="fileInput" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml">
+    <button id="openButton" class="primary">打开 GPX</button>
+    <button id="resetButton" disabled>适应窗口</button>
+  </header>
+  <main id="stage">
+    <canvas id="canvas"></canvas>
+    <div id="empty"><strong>打开或拖入一个 GPX 文件</strong><span>文件仅在本地解析，不会上传</span></div>
+    <div id="legend">
+      <span class="legend-item"><i class="dot" style="background:var(--green)"></i>起点</span>
+      <span class="legend-item"><i class="dot" style="background:var(--blue)"></i>轨迹点</span>
+      <span class="legend-item"><i class="dot" style="background:var(--red)"></i>终点</span>
+    </div>
+    <div id="tooltip"></div>
+  </main>
+  <footer id="status">滚轮缩放，拖拽平移，悬停查看轨迹点，点击查看详情</footer>
+  <dialog id="pointDialog">
+    <div class="dialog-body"><h2>轨迹点详情</h2><dl id="pointDetails"></dl></div>
+    <div class="dialog-actions"><button id="closeDialog">关闭</button></div>
+  </dialog>
+
+  <script>
+    (() => {
+      "use strict";
+      const $ = selector => document.querySelector(selector);
+      const canvas = $("#canvas");
+      const ctx = canvas.getContext("2d");
+      const stage = $("#stage");
+      const fileInput = $("#fileInput");
+      const resetButton = $("#resetButton");
+      const empty = $("#empty");
+      const legend = $("#legend");
+      const tooltip = $("#tooltip");
+      const status = $("#status");
+      const title = $("#title");
+      const dialog = $("#pointDialog");
+      const details = $("#pointDetails");
+      const colors = { grid: "#dfe5ed", axis: "#8591a3", track: "#3b7dd8", start: "#2db568", end: "#e34b4b" };
+      const padding = 70;
+
+      let segments = [];
+      let points = [];
+      let view = null;
+      let initialView = null;
+      let hovered = null;
+      let dragging = false;
+      let dragMoved = false;
+      let lastPointer = null;
+      let width = 1;
+      let height = 1;
+      let longitudeScale = 1;
+
+      function parseGpx(text) {
+        const doc = new DOMParser().parseFromString(text, "application/xml");
+        if (doc.querySelector("parsererror")) throw new Error("文件不是有效的 XML");
+        const result = [];
+        for (const segmentNode of doc.getElementsByTagNameNS("*", "trkseg")) {
+          const segment = [];
+          for (const node of segmentNode.getElementsByTagNameNS("*", "trkpt")) {
+            const latText = node.getAttribute("lat");
+            const lonText = node.getAttribute("lon");
+            const lat = Number(latText);
+            const lon = Number(lonText);
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+            const eleNode = node.getElementsByTagNameNS("*", "ele")[0];
+            const timeNode = node.getElementsByTagNameNS("*", "time")[0];
+            const ele = eleNode ? Number(eleNode.textContent.trim()) : 0;
+            segment.push({
+              lat, lon, latText, lonText,
+              ele: Number.isFinite(ele) ? ele : 0,
+              time: timeNode ? timeNode.textContent.trim() : ""
+            });
+          }
+          if (segment.length) result.push(segment);
+        }
+        if (!result.length) throw new Error("没有找到 GPX 轨迹点（trkseg/trkpt）");
+        return result;
+      }
+
+      function fitToData() {
+        const minLat = Math.min(...points.map(p => p.lat));
+        const maxLat = Math.max(...points.map(p => p.lat));
+        longitudeScale = Math.max(.01, Math.cos((minLat + maxLat) / 2 * Math.PI / 180));
+        const projectedLongitudes = points.map(p => p.lon * longitudeScale);
+        const minX = Math.min(...projectedLongitudes);
+        const maxX = Math.max(...projectedLongitudes);
+        const lonPad = Math.max((maxX - minX) * .1, .001 * longitudeScale);
+        const latPad = Math.max((maxLat - minLat) * .1, .001);
+        view = { minX: minX - lonPad, maxX: maxX + lonPad, minY: minLat - latPad, maxY: maxLat + latPad };
+        initialView = { ...view };
+        draw();
+      }
+
+      function resize() {
+        const rect = canvas.getBoundingClientRect();
+        const dpr = devicePixelRatio || 1;
+        width = Math.max(1, rect.width);
+        height = Math.max(1, rect.height);
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      function toScreen(point) {
+        const availableWidth = Math.max(1, width - padding * 2);
+        const availableHeight = Math.max(1, height - padding * 2);
+        const scale = Math.min(availableWidth / (view.maxX - view.minX), availableHeight / (view.maxY - view.minY));
+        const plotWidth = (view.maxX - view.minX) * scale;
+        const plotHeight = (view.maxY - view.minY) * scale;
+        const left = padding + (availableWidth - plotWidth) / 2;
+        const top = padding + (availableHeight - plotHeight) / 2;
+        const projectedX = point.x ?? point.lon * longitudeScale;
+        return {
+          x: left + (projectedX - view.minX) * scale,
+          y: top + (view.maxY - point.lat) * scale
+        };
+      }
+
+      function toData(x, y) {
+        const availableWidth = Math.max(1, width - padding * 2);
+        const availableHeight = Math.max(1, height - padding * 2);
+        const scale = Math.min(availableWidth / (view.maxX - view.minX), availableHeight / (view.maxY - view.minY));
+        const plotWidth = (view.maxX - view.minX) * scale;
+        const plotHeight = (view.maxY - view.minY) * scale;
+        const left = padding + (availableWidth - plotWidth) / 2;
+        const top = padding + (availableHeight - plotHeight) / 2;
+        return {
+          x: view.minX + (x - left) / scale,
+          lat: view.maxY - (y - top) / scale
+        };
+      }
+
+      function niceStep(range) {
+        const rough = range / 8;
+        const power = 10 ** Math.floor(Math.log10(rough));
+        const fraction = rough / power;
+        return (fraction < 1.5 ? 1 : fraction < 3 ? 2 : fraction < 7 ? 5 : 10) * power;
+      }
+
+      function coordinate(value, step) {
+        return value.toFixed(Math.min(8, Math.max(0, -Math.floor(Math.log10(step)) + 1)));
+      }
+
+      function drawGrid() {
+        const minLon = view.minX / longitudeScale;
+        const maxLon = view.maxX / longitudeScale;
+        const xStep = niceStep(maxLon - minLon);
+        const yStep = niceStep(view.maxY - view.minY);
+        ctx.font = "11px Segoe UI, sans-serif";
+        ctx.lineWidth = 1;
+        for (let value = Math.ceil(minLon / xStep) * xStep; value <= maxLon; value += xStep) {
+          const x = toScreen({ lon: value, lat: view.minY }).x;
+          ctx.strokeStyle = colors.grid;
+          ctx.beginPath(); ctx.moveTo(x, padding); ctx.lineTo(x, height - padding); ctx.stroke();
+          ctx.fillStyle = colors.axis; ctx.textAlign = "center";
+          ctx.fillText(coordinate(value, xStep), x, height - 19);
+        }
+        for (let value = Math.ceil(view.minY / yStep) * yStep; value <= view.maxY; value += yStep) {
+          const y = toScreen({ x: view.minX, lat: value }).y;
+          ctx.strokeStyle = colors.grid;
+          ctx.beginPath(); ctx.moveTo(padding, y); ctx.lineTo(width - padding, y); ctx.stroke();
+          ctx.fillStyle = colors.axis; ctx.textAlign = "right";
+          ctx.fillText(coordinate(value, yStep), padding - 7, y + 4);
+        }
+        ctx.fillStyle = colors.axis; ctx.textAlign = "center";
+        ctx.fillText("经度", width / 2, height - 4);
+        ctx.save(); ctx.translate(12, height / 2); ctx.rotate(-Math.PI / 2); ctx.fillText("纬度", 0, 0); ctx.restore();
+      }
+
+      function drawPoint(point, radius, color, outlined = false) {
+        const p = toScreen(point);
+        ctx.beginPath(); ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = color; ctx.fill();
+        if (outlined) { ctx.lineWidth = 2; ctx.strokeStyle = "white"; ctx.stroke(); }
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, width, height);
+        if (!view || !points.length) return;
+        drawGrid();
+        ctx.save();
+        ctx.beginPath(); ctx.rect(padding, padding, Math.max(0, width - padding * 2), Math.max(0, height - padding * 2)); ctx.clip();
+        ctx.strokeStyle = colors.track; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round";
+        for (const segment of segments) {
+          ctx.beginPath();
+          segment.forEach((point, i) => {
+            const p = toScreen(point);
+            i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y);
+          });
+          ctx.stroke();
+        }
+        for (const point of points) drawPoint(point, 3.5, colors.track);
+        drawPoint(points[0], 6, colors.start, true);
+        drawPoint(points.at(-1), 6, colors.end, true);
+        if (hovered) drawPoint(hovered, 7, colors.track, true);
+        ctx.restore();
+      }
+
+      function nearestPoint(x, y) {
+        let nearest = null;
+        let best = 121;
+        for (const point of points) {
+          const p = toScreen(point);
+          const distance = (p.x - x) ** 2 + (p.y - y) ** 2;
+          if (distance < best) { best = distance; nearest = point; }
+        }
+        return nearest;
+      }
+
+      function summary(point) {
+        const values = [`纬度 ${point.latText}`, `经度 ${point.lonText}`, `海拔 ${Math.round(point.ele)} m`];
+        if (point.time) values.push(`时间 ${point.time}`);
+        return values.join("　");
+      }
+
+      function showTooltip(event, point) {
+        if (!point) {
+          tooltip.style.display = "none";
+          status.textContent = `${points.length} 个轨迹点`;
+          return;
+        }
+        tooltip.textContent = summary(point);
+        tooltip.style.display = "block";
+        tooltip.style.left = `${Math.max(8, Math.min(event.offsetX + 14, stage.clientWidth - tooltip.offsetWidth - 8))}px`;
+        tooltip.style.top = `${Math.max(8, Math.min(event.offsetY + 14, stage.clientHeight - tooltip.offsetHeight - 8))}px`;
+        status.textContent = summary(point);
+      }
+
+      function showDetails(point) {
+        const rows = [["纬度", point.latText], ["经度", point.lonText], ["海拔", `${Math.round(point.ele)} m`]];
+        if (point.time) rows.push(["时间", point.time]);
+        details.replaceChildren(...rows.flatMap(([key, value]) => {
+          const dt = document.createElement("dt");
+          const dd = document.createElement("dd");
+          dt.textContent = key; dd.textContent = value;
+          return [dt, dd];
+        }));
+        dialog.showModal();
+      }
+
+      async function loadFile(file) {
+        if (!file) return;
+        try {
+          segments = parseGpx(await file.text());
+          points = segments.flat();
+          hovered = null;
+          fitToData();
+          empty.classList.add("hidden");
+          legend.classList.add("visible");
+          resetButton.disabled = false;
+          title.textContent = `${file.name} - GPX 轨迹查看器`;
+          document.title = title.textContent;
+          status.textContent = `已加载 ${points.length} 个轨迹点，共 ${segments.length} 个轨迹段`;
+        } catch (error) {
+          segments = []; points = []; view = null; initialView = null; draw();
+          empty.classList.remove("hidden"); legend.classList.remove("visible");
+          resetButton.disabled = true;
+          status.textContent = `无法打开：${error.message}`;
+          alert(`无法解析 GPX 文件：\n${error.message}`);
+        } finally {
+          fileInput.value = "";
+        }
+      }
+
+      $("#openButton").addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => loadFile(fileInput.files[0]));
+      resetButton.addEventListener("click", () => { view = { ...initialView }; draw(); });
+      $("#closeDialog").addEventListener("click", () => dialog.close());
+
+      canvas.addEventListener("pointerdown", event => {
+        if (!view) return;
+        dragging = true; dragMoved = false;
+        lastPointer = { x: event.offsetX, y: event.offsetY };
+        canvas.classList.add("dragging");
+        canvas.setPointerCapture(event.pointerId);
+      });
+      canvas.addEventListener("pointermove", event => {
+        if (!view) return;
+        if (dragging) {
+          const before = toData(lastPointer.x, lastPointer.y);
+          const after = toData(event.offsetX, event.offsetY);
+          const dx = before.x - after.x;
+          const dy = before.lat - after.lat;
+          view.minX += dx; view.maxX += dx; view.minY += dy; view.maxY += dy;
+          dragMoved ||= Math.abs(event.offsetX - lastPointer.x) + Math.abs(event.offsetY - lastPointer.y) > 1;
+          lastPointer = { x: event.offsetX, y: event.offsetY };
+          tooltip.style.display = "none";
+          draw();
+          return;
+        }
+        hovered = nearestPoint(event.offsetX, event.offsetY);
+        showTooltip(event, hovered);
+        draw();
+      });
+      canvas.addEventListener("pointerup", event => {
+        if (dragging && !dragMoved) {
+          const point = nearestPoint(event.offsetX, event.offsetY);
+          if (point) showDetails(point);
+        }
+        dragging = false; lastPointer = null; canvas.classList.remove("dragging");
+      });
+      canvas.addEventListener("pointerleave", () => {
+        if (dragging) return;
+        hovered = null; tooltip.style.display = "none"; draw();
+      });
+      canvas.addEventListener("wheel", event => {
+        if (!view) return;
+        event.preventDefault();
+        const center = toData(event.offsetX, event.offsetY);
+        const factor = event.deltaY < 0 ? .85 : 1.15;
+        view.minX = center.x + (view.minX - center.x) * factor;
+        view.maxX = center.x + (view.maxX - center.x) * factor;
+        view.minY = center.lat + (view.minY - center.lat) * factor;
+        view.maxY = center.lat + (view.maxY - center.lat) * factor;
+        hovered = null; tooltip.style.display = "none"; draw();
+      }, { passive: false });
+
+      for (const name of ["dragenter", "dragover"]) {
+        stage.addEventListener(name, event => { event.preventDefault(); empty.style.borderColor = colors.track; });
+      }
+      stage.addEventListener("dragleave", () => { empty.style.borderColor = ""; });
+      stage.addEventListener("drop", event => {
+        event.preventDefault(); empty.style.borderColor = ""; loadFile(event.dataTransfer.files[0]);
+      });
+
+      new ResizeObserver(resize).observe(stage);
+      resize();
+    })();
+  </script>
+</body>
+</html>
