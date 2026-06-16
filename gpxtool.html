@@ -89,7 +89,7 @@
     </div>
     <div id="tooltip"></div>
   </main>
-  <footer id="status">滚轮缩放，拖拽平移，悬停查看轨迹点，点击查看详情</footer>
+  <footer id="status">滚轮/双指缩放，拖拽平移，悬停查看轨迹点，点击查看详情</footer>
   <dialog id="pointDialog">
     <div class="dialog-body"><h2>轨迹点详情</h2><dl id="pointDetails"></dl></div>
     <div class="dialog-actions"><button id="closeDialog">关闭</button></div>
@@ -122,7 +122,12 @@
       let dragging = false;
       let dragMoved = false;
       let lastPointer = null;
+      let pointers = new Map();
+      let pinchDist0 = 0, pinchView0 = null, pinchCenter0 = null, pinchMidScreen0 = null;
       let width = 1;
+
+      const getDist = (p1, p2) => Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const getMid = (p1, p2) => ({ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 });
       let height = 1;
       let longitudeScale = 1;
 
@@ -346,13 +351,52 @@
 
       canvas.addEventListener("pointerdown", event => {
         if (!view) return;
-        dragging = true; dragMoved = false;
-        lastPointer = { x: event.offsetX, y: event.offsetY };
-        canvas.classList.add("dragging");
-        canvas.setPointerCapture(event.pointerId);
+        pointers.set(event.pointerId, { x: event.offsetX, y: event.offsetY });
+
+        if (pointers.size === 2) {
+          // Start pinch
+          const pts = [...pointers.values()];
+          pinchDist0 = getDist(pts[0], pts[1]);
+          pinchView0 = { minX: view.minX, maxX: view.maxX, minY: view.minY, maxY: view.maxY };
+          pinchMidScreen0 = getMid(pts[0], pts[1]);
+          pinchCenter0 = toData(pinchMidScreen0.x, pinchMidScreen0.y);
+          dragging = false; canvas.classList.remove("dragging");
+          tooltip.style.display = "none";
+          return;
+        }
+
+        if (pointers.size === 1) {
+          dragging = true; dragMoved = false;
+          lastPointer = { x: event.offsetX, y: event.offsetY };
+          canvas.classList.add("dragging");
+          canvas.setPointerCapture(event.pointerId);
+        }
       });
       canvas.addEventListener("pointermove", event => {
         if (!view) return;
+        const ptr = pointers.get(event.pointerId);
+        if (ptr) { ptr.x = event.offsetX; ptr.y = event.offsetY; }
+
+        if (pointers.size >= 2 && pinchView0) {
+          // Pinch zoom + pan
+          const pts = [...pointers.values()];
+          const newDist = getDist(pts[0], pts[1]);
+          const newMid = getMid(pts[0], pts[1]);
+          const factor = Math.max(.1, Math.min(10, pinchDist0 / newDist));
+          view.minX = pinchCenter0.x + (pinchView0.minX - pinchCenter0.x) * factor;
+          view.maxX = pinchCenter0.x + (pinchView0.maxX - pinchCenter0.x) * factor;
+          view.minY = pinchCenter0.lat + (pinchView0.minY - pinchCenter0.lat) * factor;
+          view.maxY = pinchCenter0.lat + (pinchView0.maxY - pinchCenter0.lat) * factor;
+          // Pan from midpoint movement
+          const dataMid0 = toData(pinchMidScreen0.x, pinchMidScreen0.y);
+          const dataMidNow = toData(newMid.x, newMid.y);
+          const dx = dataMid0.x - dataMidNow.x;
+          const dy = dataMid0.lat - dataMidNow.lat;
+          view.minX += dx; view.maxX += dx; view.minY += dy; view.maxY += dy;
+          draw();
+          return;
+        }
+
         if (dragging) {
           const before = toData(lastPointer.x, lastPointer.y);
           const after = toData(event.offsetX, event.offsetY);
@@ -370,14 +414,30 @@
         draw();
       });
       canvas.addEventListener("pointerup", event => {
-        if (dragging && !dragMoved) {
-          const point = nearestPoint(event.offsetX, event.offsetY);
-          if (point) showDetails(point);
+        pointers.delete(event.pointerId);
+
+        if (pointers.size === 1 && pinchView0) {
+          // Pinch ended, switch to single-finger drag
+          const remaining = [...pointers.values()][0];
+          pinchView0 = null;
+          dragging = true; dragMoved = false;
+          lastPointer = { x: remaining.x, y: remaining.y };
+          canvas.classList.add("dragging");
+          canvas.setPointerCapture([...pointers.keys()][0]);
+          return;
         }
-        dragging = false; lastPointer = null; canvas.classList.remove("dragging");
+
+        if (pointers.size === 0) {
+          pinchView0 = null;
+          if (dragging && !dragMoved) {
+            const point = nearestPoint(event.offsetX, event.offsetY);
+            if (point) showDetails(point);
+          }
+          dragging = false; lastPointer = null; canvas.classList.remove("dragging");
+        }
       });
       canvas.addEventListener("pointerleave", () => {
-        if (dragging) return;
+        if (dragging || pointers.size >= 2) return;
         hovered = null; tooltip.style.display = "none"; draw();
       });
       canvas.addEventListener("wheel", event => {
