@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GPX 轨迹查看器</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     :root {
       font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
@@ -17,7 +18,7 @@
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #edf1f6; }
     body { display: grid; grid-template-rows: auto 1fr auto; }
     header {
-      z-index: 2; display: flex; align-items: center; gap: 10px; padding: 11px 16px;
+      z-index: 1001; display: flex; align-items: center; gap: 10px; padding: 11px 16px;
       border-bottom: 1px solid var(--border); background: rgba(255,255,255,.94);
     }
     h1 { margin: 0 auto 0 0; font-size: 17px; }
@@ -29,19 +30,18 @@
     button:disabled { cursor: default; opacity: .45; }
     #fileInput { display: none; }
     main { position: relative; min-height: 0; }
-    canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
-    canvas.dragging { cursor: grabbing; }
+    #map { width: 100%; height: 100%; background: #edf1f6; }
     #empty {
       position: absolute; inset: 22px; display: grid; place-content: center; gap: 10px;
       border: 2px dashed #b8c4d4; border-radius: 16px; color: #6d7789;
-      text-align: center; pointer-events: none;
+      text-align: center; pointer-events: none; z-index: 1000;
     }
     #empty strong { color: #172033; font-size: 20px; }
     #empty.hidden { display: none; }
     #legend {
       position: absolute; top: 14px; right: 14px; display: none; gap: 13px;
       padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px;
-      background: rgba(255,255,255,.94); font-size: 12px; pointer-events: none;
+      background: rgba(255,255,255,.94); font-size: 12px; pointer-events: none; z-index: 1000;
     }
     #legend.visible { display: flex; }
     .legend-item { display: flex; align-items: center; gap: 5px; }
@@ -50,11 +50,12 @@
       position: absolute; display: none; max-width: calc(100vw - 24px); padding: 8px 10px;
       border-radius: 8px; background: rgba(23,32,51,.94); color: white;
       box-shadow: 0 5px 20px rgba(16,24,40,.18); font-size: 12px; pointer-events: none;
-      white-space: nowrap;
+      white-space: nowrap; z-index: 1000;
     }
     footer {
       min-height: 34px; padding: 7px 14px; border-top: 1px solid var(--border);
       background: rgba(255,255,255,.94); color: #6d7789; font-size: 12px;
+      z-index: 1001;
     }
     dialog {
       width: min(440px, calc(100vw - 32px)); border: 0; border-radius: 12px;
@@ -80,7 +81,7 @@
     <button id="resetButton" disabled>适应窗口</button>
   </header>
   <main id="stage">
-    <canvas id="canvas"></canvas>
+    <div id="map"></div>
     <div id="empty"><strong>打开或拖入一个 GPX 文件</strong><span>文件仅在本地解析，不会上传</span></div>
     <div id="legend">
       <span class="legend-item"><i class="dot" style="background:var(--green)"></i>起点</span>
@@ -89,18 +90,17 @@
     </div>
     <div id="tooltip"></div>
   </main>
-  <footer id="status">滚轮/双指缩放，拖拽平移，悬停查看轨迹点，点击查看详情</footer>
+  <footer id="status">滚轮/双指缩放，拖拽平移，悬停查看轨迹点，点击查看轨迹点详情。（默认加载地图瓦片，带上notiles参数不加载）</footer>
   <dialog id="pointDialog">
     <div class="dialog-body"><h2>轨迹点详情</h2><dl id="pointDetails"></dl></div>
     <div class="dialog-actions"><button id="closeDialog">关闭</button></div>
   </dialog>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     (() => {
       "use strict";
       const $ = selector => document.querySelector(selector);
-      const canvas = $("#canvas");
-      const ctx = canvas.getContext("2d");
       const stage = $("#stage");
       const fileInput = $("#fileInput");
       const resetButton = $("#resetButton");
@@ -111,26 +111,28 @@
       const title = $("#title");
       const dialog = $("#pointDialog");
       const details = $("#pointDetails");
-      const colors = { grid: "#dfe5ed", axis: "#8591a3", track: "#3b7dd8", start: "#2db568", end: "#e34b4b" };
-      const padding = 70;
+      const colors = { track: "#3b7dd8", start: "#2db568", end: "#e34b4b" };
 
       let segments = [];
       let points = [];
-      let view = null;
-      let initialView = null;
-      let hovered = null;
-      let dragging = false;
-      let dragMoved = false;
-      let lastPointer = null;
-      let pointers = new Map();
-      let pinchDist0 = 0, pinchView0 = null, pinchCenter0 = null, pinchMidScreen0 = null;
-      let width = 1;
+      let trackLayer = null;
+      let startMarker = null;
+      let endMarker = null;
+      let hoveredMarker = null;
+      let map = null;
+      const params = new URLSearchParams(window.location.search);
+      const tilesEnabled = !params.has("notiles"); // 默认加载，?notiles 关闭瓦片
+      let tilesLoaded = !tilesEnabled; // 关闭时跳过瓦片加载
 
-      const getDist = (p1, p2) => Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      const getMid = (p1, p2) => ({ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 });
-      let height = 1;
-      let longitudeScale = 1;
+      /* ---- Leaflet map ---- */
+      map = L.map("map", {
+        attributionControl: false,
+        zoomControl: false
+      }).setView([35, 105], 4);
 
+      L.control.attribution({ position: "bottomright", prefix: false }).addTo(map);
+
+      /* ---- GPX parser ---- */
       function parseGpx(text) {
         const doc = new DOMParser().parseFromString(text, "application/xml");
         if (doc.querySelector("parsererror")) throw new Error("文件不是有效的 XML");
@@ -158,141 +160,22 @@
         return result;
       }
 
-      function fitToData() {
-        const minLat = Math.min(...points.map(p => p.lat));
-        const maxLat = Math.max(...points.map(p => p.lat));
-        longitudeScale = Math.max(.01, Math.cos((minLat + maxLat) / 2 * Math.PI / 180));
-        const projectedLongitudes = points.map(p => p.lon * longitudeScale);
-        const minX = Math.min(...projectedLongitudes);
-        const maxX = Math.max(...projectedLongitudes);
-        const lonPad = Math.max((maxX - minX) * .1, .001 * longitudeScale);
-        const latPad = Math.max((maxLat - minLat) * .1, .001);
-        view = { minX: minX - lonPad, maxX: maxX + lonPad, minY: minLat - latPad, maxY: maxLat + latPad };
-        initialView = { ...view };
-        draw();
-      }
-
-      function resize() {
-        const rect = canvas.getBoundingClientRect();
-        const dpr = devicePixelRatio || 1;
-        width = Math.max(1, rect.width);
-        height = Math.max(1, rect.height);
-        canvas.width = Math.round(width * dpr);
-        canvas.height = Math.round(height * dpr);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        draw();
-      }
-
-      function toScreen(point) {
-        const availableWidth = Math.max(1, width - padding * 2);
-        const availableHeight = Math.max(1, height - padding * 2);
-        const scale = Math.min(availableWidth / (view.maxX - view.minX), availableHeight / (view.maxY - view.minY));
-        const plotWidth = (view.maxX - view.minX) * scale;
-        const plotHeight = (view.maxY - view.minY) * scale;
-        const left = padding + (availableWidth - plotWidth) / 2;
-        const top = padding + (availableHeight - plotHeight) / 2;
-        const projectedX = point.x ?? point.lon * longitudeScale;
-        return {
-          x: left + (projectedX - view.minX) * scale,
-          y: top + (view.maxY - point.lat) * scale
-        };
-      }
-
-      function toData(x, y) {
-        const availableWidth = Math.max(1, width - padding * 2);
-        const availableHeight = Math.max(1, height - padding * 2);
-        const scale = Math.min(availableWidth / (view.maxX - view.minX), availableHeight / (view.maxY - view.minY));
-        const plotWidth = (view.maxX - view.minX) * scale;
-        const plotHeight = (view.maxY - view.minY) * scale;
-        const left = padding + (availableWidth - plotWidth) / 2;
-        const top = padding + (availableHeight - plotHeight) / 2;
-        return {
-          x: view.minX + (x - left) / scale,
-          lat: view.maxY - (y - top) / scale
-        };
-      }
-
-      function niceStep(range) {
-        const rough = range / 8;
-        const power = 10 ** Math.floor(Math.log10(rough));
-        const fraction = rough / power;
-        return (fraction < 1.5 ? 1 : fraction < 3 ? 2 : fraction < 7 ? 5 : 10) * power;
-      }
-
-      function coordinate(value, step) {
-        return value.toFixed(Math.min(8, Math.max(0, -Math.floor(Math.log10(step)) + 1)));
-      }
-
-      function drawGrid() {
-        const minLon = view.minX / longitudeScale;
-        const maxLon = view.maxX / longitudeScale;
-        const xStep = niceStep(maxLon - minLon);
-        const yStep = niceStep(view.maxY - view.minY);
-        ctx.font = "11px Segoe UI, sans-serif";
-        ctx.lineWidth = 1;
-        for (let value = Math.ceil(minLon / xStep) * xStep; value <= maxLon; value += xStep) {
-          const x = toScreen({ lon: value, lat: view.minY }).x;
-          ctx.strokeStyle = colors.grid;
-          ctx.beginPath(); ctx.moveTo(x, padding); ctx.lineTo(x, height - padding); ctx.stroke();
-          ctx.fillStyle = colors.axis; ctx.textAlign = "center";
-          ctx.fillText(coordinate(value, xStep), x, height - 19);
-        }
-        for (let value = Math.ceil(view.minY / yStep) * yStep; value <= view.maxY; value += yStep) {
-          const y = toScreen({ x: view.minX, lat: value }).y;
-          ctx.strokeStyle = colors.grid;
-          ctx.beginPath(); ctx.moveTo(padding, y); ctx.lineTo(width - padding, y); ctx.stroke();
-          ctx.fillStyle = colors.axis; ctx.textAlign = "right";
-          ctx.fillText(coordinate(value, yStep), padding - 7, y + 4);
-        }
-        ctx.fillStyle = colors.axis; ctx.textAlign = "center";
-        ctx.fillText("经度", width / 2, height - 4);
-        ctx.save(); ctx.translate(12, height / 2); ctx.rotate(-Math.PI / 2); ctx.fillText("纬度", 0, 0); ctx.restore();
-      }
-
-      function drawPoint(point, radius, color, outlined = false) {
-        const p = toScreen(point);
-        ctx.beginPath(); ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
-        ctx.fillStyle = color; ctx.fill();
-        if (outlined) { ctx.lineWidth = 2; ctx.strokeStyle = "white"; ctx.stroke(); }
-      }
-
-      function draw() {
-        ctx.clearRect(0, 0, width, height);
-        if (!view || !points.length) return;
-        drawGrid();
-        ctx.save();
-        ctx.beginPath(); ctx.rect(padding, padding, Math.max(0, width - padding * 2), Math.max(0, height - padding * 2)); ctx.clip();
-        ctx.strokeStyle = colors.track; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round";
-        for (const segment of segments) {
-          ctx.beginPath();
-          segment.forEach((point, i) => {
-            const p = toScreen(point);
-            i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y);
-          });
-          ctx.stroke();
-        }
-        for (const point of points) drawPoint(point, 3.5, colors.track);
-        drawPoint(points[0], 6, colors.start, true);
-        drawPoint(points.at(-1), 6, colors.end, true);
-        if (hovered) drawPoint(hovered, 7, colors.track, true);
-        ctx.restore();
-      }
-
-      function nearestPoint(x, y) {
-        let nearest = null;
-        let best = 121;
-        for (const point of points) {
-          const p = toScreen(point);
-          const distance = (p.x - x) ** 2 + (p.y - y) ** 2;
-          if (distance < best) { best = distance; nearest = point; }
-        }
-        return nearest;
-      }
-
+      /* ---- helpers ---- */
       function summary(point) {
         const values = [`纬度 ${point.latText}`, `经度 ${point.lonText}`, `海拔 ${Math.round(point.ele)} m`];
         if (point.time) values.push(`时间 ${point.time}`);
         return values.join("　");
+      }
+
+      function nearestPoint(containerPoint) {
+        let nearest = null;
+        let best = Infinity;
+        for (const point of points) {
+          const px = map.latLngToContainerPoint([point.lat, point.lon]);
+          const d = (px.x - containerPoint.x) ** 2 + (px.y - containerPoint.y) ** 2;
+          if (d < best) { best = d; nearest = point; }
+        }
+        return best < 900 ? nearest : null; // ~30px radius
       }
 
       function showTooltip(event, point) {
@@ -303,8 +186,11 @@
         }
         tooltip.textContent = summary(point);
         tooltip.style.display = "block";
-        tooltip.style.left = `${Math.max(8, Math.min(event.offsetX + 14, stage.clientWidth - tooltip.offsetWidth - 8))}px`;
-        tooltip.style.top = `${Math.max(8, Math.min(event.offsetY + 14, stage.clientHeight - tooltip.offsetHeight - 8))}px`;
+        const rect = stage.getBoundingClientRect();
+        const x = event.originalEvent.clientX - rect.left;
+        const y = event.originalEvent.clientY - rect.top;
+        tooltip.style.left = `${Math.max(8, Math.min(x + 14, rect.width - tooltip.offsetWidth - 8))}px`;
+        tooltip.style.top = `${Math.max(8, Math.min(y + 14, rect.height - tooltip.offsetHeight - 8))}px`;
         status.textContent = summary(point);
       }
 
@@ -320,12 +206,90 @@
         dialog.showModal();
       }
 
+      /* ---- render tracks on map ---- */
+      function renderTracks() {
+        if (trackLayer) map.removeLayer(trackLayer);
+        if (startMarker) map.removeLayer(startMarker);
+        if (endMarker) map.removeLayer(endMarker);
+        if (hoveredMarker) map.removeLayer(hoveredMarker);
+        hoveredMarker = null;
+
+        const features = [];
+
+        for (const segment of segments) {
+          const coords = segment.map(p => [p.lat, p.lon]);
+          features.push(L.polyline(coords, {
+            color: colors.track, weight: 3, opacity: .85,
+            lineJoin: "round", lineCap: "round"
+          }));
+        }
+
+        // Track points as small dots
+        for (const point of points) {
+          features.push(L.circleMarker([point.lat, point.lon], {
+            radius: 3.5, fillColor: colors.track, color: "transparent", fillOpacity: 1
+          }));
+        }
+
+        trackLayer = L.layerGroup(features, { renderer: L.canvas() }).addTo(map);
+
+        if (points.length) {
+          const first = points[0];
+          const last = points.at(-1);
+          startMarker = L.circleMarker([first.lat, first.lon], {
+            radius: 7, fillColor: colors.start, color: "white", weight: 2, fillOpacity: 1
+          }).addTo(map);
+          endMarker = L.circleMarker([last.lat, last.lon], {
+            radius: 7, fillColor: colors.end, color: "white", weight: 2, fillOpacity: 1
+          }).addTo(map);
+        }
+      }
+
+      function fitToData() {
+        if (!points.length) return;
+        const bounds = L.latLngBounds(points.map(p => [p.lat, p.lon]));
+        map.fitBounds(bounds, { padding: [60, 60] });
+      }
+
+      /* ---- event wiring ---- */
+      map.on("mousemove", event => {
+        if (!points.length) return;
+        const pt = nearestPoint(event.containerPoint);
+        if (hoveredMarker) { map.removeLayer(hoveredMarker); hoveredMarker = null; }
+        if (pt) {
+          const ll = [pt.lat, pt.lon];
+          hoveredMarker = L.circleMarker(ll, { radius: 8, fillColor: colors.track, color: "white", weight: 2, fillOpacity: 1 }).addTo(map);
+        }
+        showTooltip(event, pt);
+      });
+
+      map.on("mouseout", () => {
+        if (hoveredMarker) { map.removeLayer(hoveredMarker); hoveredMarker = null; }
+        tooltip.style.display = "none";
+        status.textContent = points.length ? `${points.length} 个轨迹点` : "滚轮/双指缩放，拖拽平移，悬停查看轨迹点，点击查看详情";
+      });
+
+      map.on("click", event => {
+        if (!points.length) return;
+        const pt = nearestPoint(event.containerPoint);
+        if (pt) showDetails(pt);
+      });
+
+      /* ---- file loading ---- */
       async function loadFile(file) {
         if (!file) return;
         try {
           segments = parseGpx(await file.text());
           points = segments.flat();
-          hovered = null;
+          if (!tilesLoaded) {
+            L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+              attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+              maxNativeZoom: 19,
+              maxZoom: 28
+            }).addTo(map);
+            tilesLoaded = true;
+          }
+          renderTracks();
           fitToData();
           empty.classList.add("hidden");
           legend.classList.add("visible");
@@ -334,7 +298,12 @@
           document.title = title.textContent;
           status.textContent = `已加载 ${points.length} 个轨迹点，共 ${segments.length} 个轨迹段`;
         } catch (error) {
-          segments = []; points = []; view = null; initialView = null; draw();
+          segments = []; points = [];
+          if (trackLayer) map.removeLayer(trackLayer);
+          if (startMarker) map.removeLayer(startMarker);
+          if (endMarker) map.removeLayer(endMarker);
+          if (hoveredMarker) map.removeLayer(hoveredMarker);
+          trackLayer = startMarker = endMarker = hoveredMarker = null;
           empty.classList.remove("hidden"); legend.classList.remove("visible");
           resetButton.disabled = true;
           status.textContent = `无法打开：${error.message}`;
@@ -346,112 +315,10 @@
 
       $("#openButton").addEventListener("click", () => fileInput.click());
       fileInput.addEventListener("change", () => loadFile(fileInput.files[0]));
-      resetButton.addEventListener("click", () => { view = { ...initialView }; draw(); });
+      resetButton.addEventListener("click", () => fitToData());
       $("#closeDialog").addEventListener("click", () => dialog.close());
 
-      canvas.addEventListener("pointerdown", event => {
-        if (!view) return;
-        pointers.set(event.pointerId, { x: event.offsetX, y: event.offsetY });
-
-        if (pointers.size === 2) {
-          // Start pinch
-          const pts = [...pointers.values()];
-          pinchDist0 = getDist(pts[0], pts[1]);
-          pinchView0 = { minX: view.minX, maxX: view.maxX, minY: view.minY, maxY: view.maxY };
-          pinchMidScreen0 = getMid(pts[0], pts[1]);
-          pinchCenter0 = toData(pinchMidScreen0.x, pinchMidScreen0.y);
-          dragging = false; canvas.classList.remove("dragging");
-          tooltip.style.display = "none";
-          return;
-        }
-
-        if (pointers.size === 1) {
-          dragging = true; dragMoved = false;
-          lastPointer = { x: event.offsetX, y: event.offsetY };
-          canvas.classList.add("dragging");
-          canvas.setPointerCapture(event.pointerId);
-        }
-      });
-      canvas.addEventListener("pointermove", event => {
-        if (!view) return;
-        const ptr = pointers.get(event.pointerId);
-        if (ptr) { ptr.x = event.offsetX; ptr.y = event.offsetY; }
-
-        if (pointers.size >= 2 && pinchView0) {
-          // Pinch zoom + pan
-          const pts = [...pointers.values()];
-          const newDist = getDist(pts[0], pts[1]);
-          const newMid = getMid(pts[0], pts[1]);
-          const factor = Math.max(.1, Math.min(10, pinchDist0 / newDist));
-          view.minX = pinchCenter0.x + (pinchView0.minX - pinchCenter0.x) * factor;
-          view.maxX = pinchCenter0.x + (pinchView0.maxX - pinchCenter0.x) * factor;
-          view.minY = pinchCenter0.lat + (pinchView0.minY - pinchCenter0.lat) * factor;
-          view.maxY = pinchCenter0.lat + (pinchView0.maxY - pinchCenter0.lat) * factor;
-          // Pan from midpoint movement
-          const dataMid0 = toData(pinchMidScreen0.x, pinchMidScreen0.y);
-          const dataMidNow = toData(newMid.x, newMid.y);
-          const dx = dataMid0.x - dataMidNow.x;
-          const dy = dataMid0.lat - dataMidNow.lat;
-          view.minX += dx; view.maxX += dx; view.minY += dy; view.maxY += dy;
-          draw();
-          return;
-        }
-
-        if (dragging) {
-          const before = toData(lastPointer.x, lastPointer.y);
-          const after = toData(event.offsetX, event.offsetY);
-          const dx = before.x - after.x;
-          const dy = before.lat - after.lat;
-          view.minX += dx; view.maxX += dx; view.minY += dy; view.maxY += dy;
-          dragMoved ||= Math.abs(event.offsetX - lastPointer.x) + Math.abs(event.offsetY - lastPointer.y) > 1;
-          lastPointer = { x: event.offsetX, y: event.offsetY };
-          tooltip.style.display = "none";
-          draw();
-          return;
-        }
-        hovered = nearestPoint(event.offsetX, event.offsetY);
-        showTooltip(event, hovered);
-        draw();
-      });
-      canvas.addEventListener("pointerup", event => {
-        pointers.delete(event.pointerId);
-
-        if (pointers.size === 1 && pinchView0) {
-          // Pinch ended, switch to single-finger drag
-          const remaining = [...pointers.values()][0];
-          pinchView0 = null;
-          dragging = true; dragMoved = false;
-          lastPointer = { x: remaining.x, y: remaining.y };
-          canvas.classList.add("dragging");
-          canvas.setPointerCapture([...pointers.keys()][0]);
-          return;
-        }
-
-        if (pointers.size === 0) {
-          pinchView0 = null;
-          if (dragging && !dragMoved) {
-            const point = nearestPoint(event.offsetX, event.offsetY);
-            if (point) showDetails(point);
-          }
-          dragging = false; lastPointer = null; canvas.classList.remove("dragging");
-        }
-      });
-      canvas.addEventListener("pointerleave", () => {
-        if (dragging || pointers.size >= 2) return;
-        hovered = null; tooltip.style.display = "none"; draw();
-      });
-      canvas.addEventListener("wheel", event => {
-        if (!view) return;
-        event.preventDefault();
-        const center = toData(event.offsetX, event.offsetY);
-        const factor = event.deltaY < 0 ? .85 : 1.15;
-        view.minX = center.x + (view.minX - center.x) * factor;
-        view.maxX = center.x + (view.maxX - center.x) * factor;
-        view.minY = center.lat + (view.minY - center.lat) * factor;
-        view.maxY = center.lat + (view.maxY - center.lat) * factor;
-        hovered = null; tooltip.style.display = "none"; draw();
-      }, { passive: false });
-
+      /* ---- drag & drop ---- */
       for (const name of ["dragenter", "dragover"]) {
         stage.addEventListener(name, event => { event.preventDefault(); empty.style.borderColor = colors.track; });
       }
@@ -460,8 +327,8 @@
         event.preventDefault(); empty.style.borderColor = ""; loadFile(event.dataTransfer.files[0]);
       });
 
-      new ResizeObserver(resize).observe(stage);
-      resize();
+      /* ---- resize ---- */
+      new ResizeObserver(() => map.invalidateSize()).observe(stage);
     })();
   </script>
 </body>
