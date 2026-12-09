@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RestedTracker - 双倍经验追踪看板</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel-2: #1c222b;
+    --border: #2d3542;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #4db8ff;
+    --green: #3fb950;
+    --warn: #f85149;
+    --warn-bg: rgba(248, 81, 73, 0.12);
+    --warn-border: rgba(248, 81, 73, 0.55);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  .container {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 24px 18px 60px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  h1 span.badge {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(77, 184, 255, 0.16);
+    color: var(--accent);
+    border: 1px solid rgba(77, 184, 255, 0.35);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  button, label.btn {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  button:hover, label.btn:hover {
+    border-color: var(--accent);
+    background: #232a36;
+  }
+  button.primary {
+    background: #1f6feb;
+    border-color: #388bfd;
+    color: #fff;
+  }
+  button.primary:hover { background: #388bfd; }
+  input[type="file"] { display: none; }
+
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .card.warn-card {
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+  }
+  .card-label {
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .card.warn-card .card-label { color: #ffa198; }
+  .card-value {
+    font-size: 24px;
+    font-weight: 700;
+  }
+  .card-sub {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .import-box {
+    background: var(--panel);
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 18px;
+    transition: border-color 0.2s, background 0.2s;
+  }
+  .import-box.dragover {
+    border-color: var(--accent);
+    background: rgba(77, 184, 255, 0.08);
+  }
+  .import-row {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+    margin-top: 8px;
+  }
+  textarea {
+    flex: 1;
+    min-height: 76px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    resize: vertical;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+  }
+  .filters input[type="text"], .filters select {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .table-wrap {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 980px;
+  }
+  th, td {
+    padding: 12px 14px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+  th {
+    background: var(--panel-2);
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 12px;
+  }
+  tr:last-child td { border-bottom: none; }
+  tr.warn-row {
+    background: rgba(248, 81, 73, 0.1);
+  }
+  tr.warn-row td:first-child {
+    box-shadow: inset 4px 0 0 var(--warn);
+  }
+  .char-name {
+    font-weight: 700;
+    font-size: 14px;
+  }
+  .char-realm {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .bar-wrap {
+    width: 220px;
+    background: #0a0d12;
+    border: 1px solid #2b323d;
+    border-radius: 6px;
+    height: 22px;
+    position: relative;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #1f6feb, #4db8ff);
+    transition: width 0.3s ease;
+  }
+  .bar-fill.full { background: linear-gradient(90deg, #238636, #3fb950); }
+  .bar-fill.non-rested { background: linear-gradient(90deg, #b62324, #f85149); }
+  .bar-text {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 600;
+    text-shadow: 0 1px 2px #000;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .pill.rest { background: rgba(63, 185, 80, 0.16); color: #56d364; border: 1px solid rgba(63, 185, 80, 0.4); }
+  .pill.non-rested { background: rgba(248, 81, 73, 0.2); color: #ff7b72; border: 1px solid rgba(248, 81, 73, 0.55); }
+  .pill.max { background: rgba(139, 148, 158, 0.16); color: #8b949e; border: 1px solid rgba(139, 148, 158, 0.3); }
+  .sub-note { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .warn-note { font-size: 11px; color: #ff938a; margin-top: 2px; }
+  .rank-num { font-weight: 700; font-size: 14px; text-align: center; }
+  .rank-red { color: #ff4d4d; }
+  .rank-orange { color: #ff9e33; }
+  .rank-green { color: #56d364; }
+  .empty {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>
+      <span id="pageTitle">双倍经验追踪看板</span>
+      <span class="badge">RestedTracker</span>
+    </h1>
+    <div class="actions">
+      <select id="langSelect" style="background:var(--panel-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:13px;">
+        <option value="zh-CN">简体中文</option>
+        <option value="zh-TW">繁體中文</option>
+        <option value="en">English</option>
+      </select>
+      <label class="btn" for="luaFileInput" id="importLuaBtn">导入 SavedVariables (.lua)</label>
+      <input id="luaFileInput" type="file" accept=".lua,.json,.txt" />
+      <button id="demoBtn">加载示例数据</button>
+      <button id="clearBtn">清空缓存</button>
+    </div>
+  </header>
+
+  <div class="summary-grid">
+    <div class="card">
+      <div class="card-label" id="lblTotal">追踪角色总数</div>
+      <div class="card-value" id="statTotal">0</div>
+      <div class="card-sub" id="statMaxSub">含满级 0 个</div>
+    </div>
+    <div class="card warn-card" id="warnCard">
+      <div class="card-label" id="lblNonRested">未在休息区下线警告</div>
+      <div class="card-value" id="statNonRested">0</div>
+      <div class="card-sub" id="lblNonRestedSub">仅按 1x 慢速恢复，建议移回主城/旅店</div>
+    </div>
+    <div class="card">
+      <div class="card-label" id="lblFull">已攒满角色</div>
+      <div class="card-value" id="statFull" style="color: var(--green);">0</div>
+      <div class="card-sub" id="lblFullSub">可随时上线消耗双倍</div>
+    </div>
+    <div class="card">
+      <div class="card-label" id="lblNext">最近即将满额</div>
+      <div class="card-value" id="statNext" style="font-size: 18px;">-</div>
+      <div class="card-sub" id="statNextSub">暂无未满角色</div>
+    </div>
+    <div class="card">
+      <div class="card-label" id="lblTotalPlayed">总游戏时长</div>
+      <div class="card-value" id="statTotalPlayed" style="font-size: 18px; color: var(--accent);">-</div>
+      <div class="card-sub" id="statTotalPlayedSub">暂无已记录角色</div>
+    </div>
+  </div>
+
+  <div class="import-box" id="dropZone">
+    <div id="importPrompt" style="font-size: 13px; font-weight: 600;">导入数据（支持粘贴游戏内导出的 JSON，或直接拖入 <code>WTF\Account\账号\SavedVariables\RestedTracker.lua</code>）</div>
+    <div class="import-row">
+      <textarea id="pasteInput" placeholder='在此粘贴游戏内点击“导出数据 -> JSON”复制的文本，然后点击右侧解析...'></textarea>
+      <button class="primary" id="parseBtn">解析并展示</button>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <div class="filters">
+      <input type="text" id="searchInput" placeholder="搜索角色名 / 区域..." />
+      <select id="sortSelect">
+        <option value="pctDesc" selected id="optPctDesc">排序：双倍% 从高到低</option>
+        <option value="warning" id="optWarn">排序：警告优先</option>
+        <option value="pctAsc" id="optPctAsc">排序：双倍% 从低到高</option>
+        <option value="etaAsc" id="optEtaAsc">排序：满额最快</option>
+        <option value="wellRestedDesc" id="optWellRestedDesc">排序：精神抖擞从高到低</option>
+        <option value="playedDesc" id="optPlayedDesc">排序：总游戏时间从高到低</option>
+        <option value="levelDesc" id="optLvlDesc">排序：等级从高到低</option>
+      </select>
+      <label><input type="checkbox" id="onlyWarnCheck" /> <span id="lblOnlyWarn">仅看非休息区警告</span></label>
+      <label><input type="checkbox" id="hideMaxCheck" /> <span id="lblHideMax">隐藏满级</span></label>
+    </div>
+    <div style="font-size: 12px; color: var(--muted);" id="clockText">实时推算中...</div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th id="thChar">角色</th>
+          <th id="thLevel">等级</th>
+          <th id="thRested">实时推算双倍经验</th>
+          <th id="thWellRested" style="text-align:center;">精神抖擞</th>
+          <th id="thZone">下线区域与恢复速度</th>
+          <th id="thEta">预计攒满时间</th>
+          <th id="thSeen">最后记录</th>
+          <th id="thPlayed">总游戏时间</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody">
+        <tr><td colspan="8" class="empty">暂无数据，请粘贴游戏内导出的 JSON 或拖入 RestedTracker.lua 文件。</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const MAX_RESTED_RATIO = 1.5;
+const RESTED_RATE_PER_SEC = MAX_RESTED_RATIO / (240 * 3600);
+const NON_RESTED_RATE_PER_SEC = RESTED_RATE_PER_SEC / 4;
+const STORAGE_KEY = "RestedTracker_WebData_v1";
+const LANG_STORAGE_KEY = "RestedTracker_WebLang_v1";
+
+const I18N = {
+  "zh-CN": {
+    docTitle: "RestedTracker - 双倍经验追踪看板",
+    pageTitle: "双倍经验追踪看板",
+    importLuaBtn: "导入 SavedVariables (.lua)",
+    demoBtn: "加载示例数据",
+    clearBtn: "清空缓存",
+    lblTotal: "追踪角色总数",
+    maxSub: n => `含满级 ${n} 个`,
+    lblNonRested: "未在休息区下线警告",
+    lblNonRestedSub: "仅按 1x 慢速恢复，建议移回主城/旅店",
+    lblFull: "已攒满角色",
+    lblFullSub: "可随时上线消耗双倍",
+    lblNext: "最近即将满额",
+    nextSub: (dt, pct) => `预计 ${dt} 满 ${pct}%`,
+    lblTotalPlayed: "总游戏时长",
+    totalPlayedSub: (c, n) => c ? `已统计 ${c}/${n} 个角色` : "暂无已记录角色",
+    allCapped: "未满级角色均已满额",
+    noDataShort: "暂无数据",
+    importPrompt: '导入数据（支持粘贴游戏内导出的 JSON，或直接拖入 <code>WTF\\Account\\账号\\SavedVariables\\RestedTracker.lua</code>）',
+    pastePlaceholder: '在此粘贴游戏内点击“导出数据 -> JSON”复制的文本，然后点击右侧解析...',
+    parseBtn: "解析并展示",
+    searchPlaceholder: "搜索角色名 / 区域...",
+    optPctDesc: "排序：双倍% 从高到低",
+    optWarn: "排序：警告优先",
+    optPctAsc: "排序：双倍% 从低到高",
+    optEtaAsc: "排序：满额最快",
+    optWellRestedDesc: "排序：精神抖擞从高到低",
+    optPlayedDesc: "排序：总游戏时间从高到低",
+    optLvlDesc: "排序：等级从高到低",
+    lblOnlyWarn: "仅看非休息区警告",
+    lblHideMax: "隐藏满级",
+    clockPrefix: "当前时间：",
+    thChar: "角色", thLevel: "等级", thRested: "实时推算双倍经验", thWellRested: "精神抖擞", thZone: "下线区域与恢复速度", thEta: "预计攒满时间", thSeen: "最后记录", thPlayed: "总游戏时间",
+    emptyFiltered: "没有符合条件的角色数据。",
+    emptyInitial: "暂无数据，请粘贴游戏内导出的 JSON 或拖入 RestedTracker.lua 文件。",
+    unknownZone: "未知区域",
+    maxNoRest: "满级无需双倍",
+    maxPill: "满级",
+    perkNote: (rank, pct) => ` · 精神抖擞 ${rank}/5 (上限${pct}%)`,
+    curXp: (a, b) => `当前经验: ${a} / ${b}`,
+    pillNonRested: "! 非休息区 (1x慢速)",
+    pillRest: "休息区 (4x)",
+    pillNonRestedFull: pct => `非休息区 (已满${pct}%)`,
+    etaFull: pct => `已满 ${pct}%`,
+    etaInn: d => `回主城(4x)仅需: ${d}`,
+    etaFullAt: dt => `满额: ${dt}`,
+    durFull: "已满",
+    durDayHour: (d, h) => `${d}天${h}小时`,
+    durHourMin: (h, m) => `${h}小时${m}分`,
+    durMin: m => `${m}分钟`,
+    playedFmt: (h, m) => `${h}小时${m}分钟`,
+    errNoChars: "未在 Lua 文件中找到 RestedTrackerDB.chars 数据",
+    errFormat: "无法识别的格式，请粘贴 JSON 或导入 RestedTracker.lua",
+    errParse: msg => "解析失败：" + msg,
+  },
+  "zh-TW": {
+    docTitle: "RestedTracker - 充分休息追蹤看板",
+    pageTitle: "充分休息追蹤看板",
+    importLuaBtn: "匯入 SavedVariables (.lua)",
+    demoBtn: "載入範例資料",
+    clearBtn: "清空快取",
+    lblTotal: "追蹤角色總數",
+    maxSub: n => `含滿級 ${n} 個`,
+    lblNonRested: "非休息區下線警告",
+    lblNonRestedSub: "僅以 1x 慢速恢復，建議移回主城/旅店",
+    lblFull: "已攢滿角色",
+    lblFullSub: "可隨時上線消耗充分休息經驗",
+    lblNext: "最近即將滿額",
+    nextSub: (dt, pct) => `預計 ${dt} 滿 ${pct}%`,
+    lblTotalPlayed: "總遊戲時間",
+    totalPlayedSub: (c, n) => c ? `已統計 ${c}/${n} 個角色` : "暫無已記錄角色",
+    allCapped: "未滿級角色均已滿額",
+    noDataShort: "暫無資料",
+    importPrompt: '匯入資料（支援貼上遊戲內匯出的 JSON，或直接拖入 <code>WTF\\Account\\帳號\\SavedVariables\\RestedTracker.lua</code>）',
+    pastePlaceholder: '在此貼上遊戲內點擊「匯出資料 -> JSON」複製的文字，然後點擊右側解析...',
+    parseBtn: "解析並顯示",
+    searchPlaceholder: "搜尋角色名稱 / 區域...",
+    optPctDesc: "排序：充分休息% 由高到低",
+    optWarn: "排序：警告優先",
+    optPctAsc: "排序：充分休息% 由低到高",
+    optEtaAsc: "排序：滿額最快",
+    optWellRestedDesc: "排序：精神抖擻由高到低",
+    optPlayedDesc: "排序：總遊戲時間由高到低",
+    optLvlDesc: "排序：等級由高到低",
+    lblOnlyWarn: "僅看非休息區警告",
+    lblHideMax: "隱藏滿級",
+    clockPrefix: "目前時間：",
+    thChar: "角色", thLevel: "等級", thRested: "即時推算充分休息經驗", thWellRested: "精神抖擻", thZone: "下線區域與恢復速度", thEta: "預計攢滿時間", thSeen: "最後記錄", thPlayed: "總遊戲時間",
+    emptyFiltered: "沒有符合條件的角色資料。",
+    emptyInitial: "暫無資料，請貼上遊戲內匯出的 JSON 或拖入 RestedTracker.lua 檔案。",
+    unknownZone: "未知區域",
+    maxNoRest: "滿級無需充分休息",
+    maxPill: "滿級",
+    perkNote: (rank, pct) => ` · 精神抖擻 ${rank}/5 (上限${pct}%)`,
+    curXp: (a, b) => `目前經驗: ${a} / ${b}`,
+    pillNonRested: "! 非休息區下線 (1x慢速)",
+    pillRest: "休息區 (4x)",
+    pillNonRestedFull: pct => `非休息區 (已滿${pct}%)`,
+    etaFull: pct => `已滿 ${pct}%`,
+    etaInn: d => `回旅店/主城(4x)僅需: ${d}`,
+    etaFullAt: dt => `滿額: ${dt}`,
+    durFull: "已滿",
+    durDayHour: (d, h) => `${d}天${h}小時`,
+    durHourMin: (h, m) => `${h}小時${m}分`,
+    durMin: m => `${m}分鐘`,
+    playedFmt: (h, m) => `${h}小時${m}分鐘`,
+    errNoChars: "未在 Lua 檔案中找到 RestedTrackerDB.chars 資料",
+    errFormat: "無法辨識的格式，請貼上 JSON 或匯入 RestedTracker.lua",
+    errParse: msg => "解析失敗：" + msg,
+  },
+  "en": {
+    docTitle: "RestedTracker - Rested XP Dashboard",
+    pageTitle: "Rested XP Dashboard",
+    importLuaBtn: "Import SavedVariables (.lua)",
+    demoBtn: "Load Sample Data",
+    clearBtn: "Clear Cache",
+    lblTotal: "Tracked Characters",
+    maxSub: n => `Includes ${n} max-level`,
+    lblNonRested: "Non-Rested Logout Warnings",
+    lblNonRestedSub: "Accruing at 1x speed; move to a city or inn",
+    lblFull: "Capped Characters",
+    lblFullSub: "Ready to log in and level",
+    lblNext: "Next to Cap",
+    nextSub: (dt, pct) => `Est. ${pct}% at ${dt}`,
+    lblTotalPlayed: "Total Time Played",
+    totalPlayedSub: (c, n) => c ? `From ${c}/${n} character(s)` : "No recorded playtime yet",
+    allCapped: "All leveling alts are capped",
+    noDataShort: "No data",
+    importPrompt: 'Import Data (Paste exported JSON from in-game, or drop <code>WTF\\Account\\ACCOUNT\\SavedVariables\\RestedTracker.lua</code>)',
+    pastePlaceholder: 'Paste JSON copied from "Export Data -> JSON" in-game, then click Parse...',
+    parseBtn: "Parse & Render",
+    searchPlaceholder: "Search character / zone...",
+    optPctDesc: "Sort: Rested % (High to Low)",
+    optWarn: "Sort: Warnings First",
+    optPctAsc: "Sort: Rested % (Low to High)",
+    optEtaAsc: "Sort: Fastest to Cap",
+    optWellRestedDesc: "Sort: Well Rested (High to Low)",
+    optPlayedDesc: "Sort: Time Played (High to Low)",
+    optLvlDesc: "Sort: Level (High to Low)",
+    lblOnlyWarn: "Non-rested warnings only",
+    lblHideMax: "Hide max level",
+    clockPrefix: "Current time: ",
+    thChar: "Character", thLevel: "Lv", thRested: "Est. Rested XP", thWellRested: "Well Rested", thZone: "Logout Zone & Rate", thEta: "Est. Time to Cap", thSeen: "Last Seen", thPlayed: "Time Played",
+    emptyFiltered: "No characters match the current filters.",
+    emptyInitial: "No data yet. Paste exported JSON or drop RestedTracker.lua here.",
+    unknownZone: "Unknown Zone",
+    maxNoRest: "Max level",
+    maxPill: "Max Level",
+    perkNote: (rank, pct) => ` · Well Rested ${rank}/5 (Cap ${pct}%)`,
+    curXp: (a, b) => `Current XP: ${a} / ${b}`,
+    pillNonRested: "! Non-Rested (1x)",
+    pillRest: "Rested Area (4x)",
+    pillNonRestedFull: pct => `Non-Rested (${pct}% Full)`,
+    etaFull: pct => `Full ${pct}%`,
+    etaInn: d => `In inn/city (4x): ${d}`,
+    etaFullAt: dt => `Full: ${dt}`,
+    durFull: "Full",
+    durDayHour: (d, h) => `${d}d ${h}h`,
+    durHourMin: (h, m) => `${h}h ${m}m`,
+    durMin: m => `${m}m`,
+    playedFmt: (h, m) => `${h}h ${m}m`,
+    errNoChars: "RestedTrackerDB.chars not found in Lua file",
+    errFormat: "Unrecognized format. Paste JSON or import RestedTracker.lua",
+    errParse: msg => "Parse failed: " + msg,
+  }
+};
+
+function detectDefaultLang() {
+  const savedLang = localStorage.getItem(LANG_STORAGE_KEY);
+  if (savedLang && I18N[savedLang]) return savedLang;
+  const nav = (navigator.language || "en").toLowerCase();
+  if (nav.includes("tw") || nav.includes("hk") || nav.includes("hant")) return "zh-TW";
+  if (nav.startsWith("zh")) return "zh-CN";
+  return "en";
+}
+
+let currentLang = detectDefaultLang();
+const tr = () => I18N[currentLang] || I18N.en;
+
+function applyStaticI18N() {
+  const t = tr();
+  document.title = t.docTitle;
+  document.documentElement.lang = currentLang;
+  document.getElementById("langSelect").value = currentLang;
+  document.getElementById("pageTitle").textContent = t.pageTitle;
+  document.getElementById("importLuaBtn").textContent = t.importLuaBtn;
+  document.getElementById("demoBtn").textContent = t.demoBtn;
+  document.getElementById("clearBtn").textContent = t.clearBtn;
+  document.getElementById("lblTotal").textContent = t.lblTotal;
+  document.getElementById("lblNonRested").textContent = t.lblNonRested;
+  document.getElementById("lblNonRestedSub").textContent = t.lblNonRestedSub;
+  document.getElementById("lblFull").textContent = t.lblFull;
+  document.getElementById("lblFullSub").textContent = t.lblFullSub;
+  document.getElementById("lblNext").textContent = t.lblNext;
+  document.getElementById("lblTotalPlayed").textContent = t.lblTotalPlayed;
+  document.getElementById("importPrompt").innerHTML = t.importPrompt;
+  document.getElementById("pasteInput").placeholder = t.pastePlaceholder;
+  document.getElementById("parseBtn").textContent = t.parseBtn;
+  document.getElementById("searchInput").placeholder = t.searchPlaceholder;
+  document.getElementById("optPctDesc").textContent = t.optPctDesc;
+  document.getElementById("optWarn").textContent = t.optWarn;
+  document.getElementById("optPctAsc").textContent = t.optPctAsc;
+  document.getElementById("optEtaAsc").textContent = t.optEtaAsc;
+  document.getElementById("optWellRestedDesc").textContent = t.optWellRestedDesc;
+  document.getElementById("optPlayedDesc").textContent = t.optPlayedDesc;
+  document.getElementById("optLvlDesc").textContent = t.optLvlDesc;
+  document.getElementById("lblOnlyWarn").textContent = t.lblOnlyWarn;
+  document.getElementById("lblHideMax").textContent = t.lblHideMax;
+  document.getElementById("thChar").textContent = t.thChar;
+  document.getElementById("thLevel").textContent = t.thLevel;
+  document.getElementById("thRested").textContent = t.thRested;
+  document.getElementById("thWellRested").textContent = t.thWellRested;
+  document.getElementById("thZone").textContent = t.thZone;
+  document.getElementById("thEta").textContent = t.thEta;
+  document.getElementById("thSeen").textContent = t.thSeen;
+  document.getElementById("thPlayed").textContent = t.thPlayed;
+}
+
+const CLASS_COLORS = {
+  WARRIOR: "#C79C6E", PALADIN: "#F58CBA", HUNTER: "#ABD473", ROGUE: "#FFF569",
+  PRIEST: "#FFFFFF", SHAMAN: "#0070DE", MAGE: "#69CCF0", WARLOCK: "#9482C9",
+  DRUID: "#FF7D0A", DEATHKNIGHT: "#C41F3B", MONK: "#00FF96", DEMONHUNTER: "#A330C9"
+};
+
+let rawData = { maxLevel: 60, characters: [] };
+
+function formatNum(n) {
+  return Math.round(n || 0).toLocaleString("en-US");
+}
+
+function formatDuration(sec) {
+  const t = tr();
+  sec = Math.max(0, Math.floor(sec || 0));
+  if (sec === 0) return t.durFull;
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (d > 0) return t.durDayHour(d, h);
+  if (h > 0) return t.durHourMin(h, m);
+  return t.durMin(Math.max(1, m));
+}
+
+function formatDate(ts) {
+  if (!ts) return "-";
+  const d = new Date(ts * 1000);
+  const pad = v => String(v).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatPlayedTime(sec) {
+  if (sec === null || sec === undefined || Number.isNaN(Number(sec)) || Number(sec) < 0) return "-";
+  const s = Math.floor(Number(sec));
+  const hours = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  return tr().playedFmt(hours, mins);
+}
+
+function evaluateChar(c, nowSec) {
+  const maxLevel = rawData.maxLevel || 60;
+  const isMaxLevel = Boolean(c.isMaxLevel) || (c.level >= maxLevel);
+  const xpMax = Math.max(1, Number(c.xpMax) || 1);
+  const wellRestedRank = Math.max(0, Math.min(5, Math.floor(Number(c.wellRestedRank) || 0)));
+  const bonusMult = 1 + 0.04 * wellRestedRank;
+  const maxRatio = MAX_RESTED_RATIO * bonusMult;
+  const maxRestedPct = 150 * bonusMult;
+  const maxRestedXP = xpMax * maxRatio;
+  const baseRestedXP = Math.min(maxRestedXP, Math.max(0, Number(c.restedXP) || 0));
+  const isResting = Boolean(c.isResting);
+  const lastSeen = Number(c.lastSeen) || nowSec;
+  const elapsed = Math.max(0, nowSec - lastSeen);
+  const totalTimePlayed = (c.totalTimePlayed !== null && c.totalTimePlayed !== undefined && !Number.isNaN(Number(c.totalTimePlayed)) && Number(c.totalTimePlayed) >= 0) ? Math.floor(Number(c.totalTimePlayed)) : null;
+
+  if (isMaxLevel) {
+    return { ...c, isMaxLevel: true, wellRestedRank, maxRestedPct, estRestedXP: 0, maxRestedXP: 0, estRestedPct: 0, isFull: false, warningNonRested: false, etaSeconds: 0, etaRestedSeconds: 0, fullAt: null, totalTimePlayed };
+  }
+
+  const restedRate = RESTED_RATE_PER_SEC * bonusMult;
+  const nonRestedRate = NON_RESTED_RATE_PER_SEC * bonusMult;
+  const ratePerSec = isResting ? restedRate : nonRestedRate;
+  const estRestedXP = Math.min(maxRestedXP, baseRestedXP + elapsed * ratePerSec * xpMax);
+  const estRestedPct = Math.min(maxRestedPct, (estRestedXP / xpMax) * 100);
+  const remainingRatio = Math.max(0, maxRatio - estRestedXP / xpMax);
+  const isFull = remainingRatio <= 0.0005;
+  const etaSeconds = isFull ? 0 : Math.ceil(remainingRatio / ratePerSec);
+  const etaRestedSeconds = isFull ? 0 : Math.ceil(remainingRatio / restedRate);
+  const fullAt = isFull ? null : nowSec + etaSeconds;
+  const warningNonRested = !isFull && !isResting;
+
+  return {
+    ...c,
+    isMaxLevel: false,
+    wellRestedRank,
+    maxRestedPct,
+    estRestedXP: Math.round(estRestedXP),
+    maxRestedXP: Math.round(maxRestedXP),
+    estRestedPct,
+    isFull,
+    warningNonRested,
+    etaSeconds,
+    etaRestedSeconds,
+    fullAt,
+    totalTimePlayed
+  };
+}
+
+// Parse RestedTracker.lua SavedVariables text
+function parseLuaSavedVariables(luaText) {
+  const charsMatch = luaText.match(/\["chars"\]\s*=\s*\{/);
+  if (!charsMatch) throw new Error(tr().errNoChars);
+
+  const startIdx = charsMatch.index + charsMatch[0].length;
+  let depth = 1, i = startIdx;
+  while (i < luaText.length && depth > 0) {
+    const ch = luaText[i];
+    if (ch === '"') {
+      i++;
+      while (i < luaText.length && luaText[i] !== '"') {
+        if (luaText[i] === "\\") i++;
+        i++;
+      }
+    } else if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+    i++;
+  }
+  const charsBlock = luaText.slice(startIdx, i - 1);
+
+  const characters = [];
+  const entryRegex = /\["([^"]+)"\]\s*=\s*\{([\s\S]*?)\n\t\t\},/g;
+  let m;
+  while ((m = entryRegex.exec(charsBlock)) !== null) {
+    const body = m[2];
+    const getStr = key => {
+      const r = new RegExp(`\\["${key}"\\]\\s*=\\s*"((?:[^"\\\\]|\\\\.)*)"`);
+      const res = body.match(r);
+      return res ? res[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\") : "";
+    };
+    const getNum = (key, def = 0) => {
+      const r = new RegExp(`\\["${key}"\\]\\s*=\\s*([-\\d.]+)`);
+      const res = body.match(r);
+      return res ? Number(res[1]) : def;
+    };
+    const getBool = key => {
+      const r = new RegExp(`\\["${key}"\\]\\s*=\\s*(true|false)`);
+      const res = body.match(r);
+      return res ? res[1] === "true" : false;
+    };
+
+    characters.push({
+      key: getStr("key") || m[1],
+      name: getStr("name"),
+      realm: getStr("realm"),
+      class: getStr("class") || "WARRIOR",
+      level: getNum("level", 1),
+      xp: getNum("xp", 0),
+      xpMax: getNum("xpMax", 1),
+      restedXP: getNum("restedXP", 0),
+      wellRestedRank: getNum("wellRestedRank", 0),
+      isResting: getBool("isResting"),
+      isMaxLevel: getBool("isMaxLevel"),
+      zone: getStr("zone"),
+      subZone: getStr("subZone"),
+      totalTimePlayed: getNum("totalTimePlayed", null),
+      lastSeen: getNum("lastSeen", Math.floor(Date.now() / 1000))
+    });
+  }
+
+  const maxLvlMatch = luaText.match(/\["maxLevel"\]\s*=\s*(\d+)/);
+  return {
+    maxLevel: maxLvlMatch ? Number(maxLvlMatch[1]) : 60,
+    characters
+  };
+}
+
+function loadRawText(text) {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  let parsed;
+  if (trimmed.startsWith("{")) {
+    const obj = JSON.parse(trimmed);
+    parsed = {
+      maxLevel: obj.maxLevel || 60,
+      characters: Array.isArray(obj.characters) ? obj.characters : []
+    };
+  } else if (trimmed.includes("RestedTrackerDB")) {
+    parsed = parseLuaSavedVariables(trimmed);
+  } else {
+    throw new Error(tr().errFormat);
+  }
+  rawData = parsed;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(rawData));
+  render();
+}
+
+function render() {
+  const t = tr();
+  const nowSec = Math.floor(Date.now() / 1000);
+  document.getElementById("clockText").textContent = t.clockPrefix + formatDate(nowSec);
+
+  const evaluated = rawData.characters.map(c => evaluateChar(c, nowSec));
+  const maxCount = evaluated.filter(c => c.isMaxLevel).length;
+  const nonRestedList = evaluated.filter(c => c.warningNonRested);
+  const fullList = evaluated.filter(c => !c.isMaxLevel && c.isFull);
+  const growing = evaluated.filter(c => !c.isMaxLevel && !c.isFull).sort((a, b) => a.etaSeconds - b.etaSeconds);
+
+  document.getElementById("statTotal").textContent = evaluated.length;
+  document.getElementById("statMaxSub").textContent = t.maxSub(maxCount);
+  document.getElementById("statNonRested").textContent = nonRestedList.length;
+  document.getElementById("statFull").textContent = fullList.length;
+
+  if (growing.length > 0) {
+    const nxt = growing[0];
+    document.getElementById("statNext").textContent = `${nxt.name} (${formatDuration(nxt.etaSeconds)})`;
+    document.getElementById("statNextSub").textContent = t.nextSub(formatDate(nxt.fullAt), Math.round(nxt.maxRestedPct));
+  } else {
+    document.getElementById("statNext").textContent = "-";
+    document.getElementById("statNextSub").textContent = evaluated.length ? t.allCapped : t.noDataShort;
+  }
+
+  let totalPlayedSec = 0;
+  let playedCount = 0;
+  for (const c of evaluated) {
+    if (c.totalTimePlayed !== null && c.totalTimePlayed >= 0) {
+      totalPlayedSec += c.totalTimePlayed;
+      playedCount++;
+    }
+  }
+  document.getElementById("statTotalPlayed").textContent = playedCount > 0 ? formatPlayedTime(totalPlayedSec) : "-";
+  document.getElementById("statTotalPlayedSub").textContent = t.totalPlayedSub(playedCount, evaluated.length);
+
+  const kw = document.getElementById("searchInput").value.trim().toLowerCase();
+  const sortMode = document.getElementById("sortSelect").value;
+  const onlyWarn = document.getElementById("onlyWarnCheck").checked;
+  const hideMax = document.getElementById("hideMaxCheck").checked;
+
+  let filtered = evaluated.filter(c => {
+    if (hideMax && c.isMaxLevel) return false;
+    if (onlyWarn && !c.warningNonRested) return false;
+    if (kw) {
+      const hay = `${c.name} ${c.zone} ${c.subZone}`.toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    if (a.isMaxLevel !== b.isMaxLevel) return a.isMaxLevel ? 1 : -1;
+    if (sortMode === "warning") {
+      if (a.warningNonRested !== b.warningNonRested) return a.warningNonRested ? -1 : 1;
+      return a.estRestedPct - b.estRestedPct;
+    }
+    if (sortMode === "pctDesc") return b.estRestedPct - a.estRestedPct;
+    if (sortMode === "pctAsc") return a.estRestedPct - b.estRestedPct;
+    if (sortMode === "etaAsc") return a.etaSeconds - b.etaSeconds;
+    if (sortMode === "wellRestedDesc") return (b.wellRestedRank - a.wellRestedRank) || (b.estRestedPct - a.estRestedPct);
+    if (sortMode === "playedDesc") return (b.totalTimePlayed ?? -1) - (a.totalTimePlayed ?? -1);
+    if (sortMode === "levelDesc") return b.level - a.level;
+    return 0;
+  });
+
+  const tbody = document.getElementById("tableBody");
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty">${evaluated.length ? t.emptyFiltered : t.emptyInitial}</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(c => {
+    const color = CLASS_COLORS[c.class] || "#e6edf3";
+    const zoneLabel = [c.zone, c.subZone].filter(Boolean).join(" - ") || t.unknownZone;
+    const rankClass = c.wellRestedRank <= 0 ? "rank-red" : (c.wellRestedRank >= 5 ? "rank-green" : "rank-orange");
+    let barHTML = `<span class="sub-note">${t.maxNoRest}</span>`;
+    let restHTML = `<span class="pill max">${t.maxPill}</span>`;
+    let etaHTML = `-`;
+
+    if (!c.isMaxLevel) {
+      const pctWidth = Math.min(100, (c.estRestedPct / c.maxRestedPct) * 100).toFixed(1);
+      const fillClass = c.isFull ? "full" : (c.warningNonRested ? "non-rested" : "");
+      barHTML = `
+        <div class="bar-wrap">
+          <div class="bar-fill ${fillClass}" style="width:${pctWidth}%"></div>
+          <div class="bar-text">${formatNum(c.estRestedXP)} / ${formatNum(c.maxRestedXP)} (${c.estRestedPct.toFixed(1)}%)</div>
+        </div>
+        <div class="sub-note">${t.curXp(formatNum(c.xp), formatNum(c.xpMax))}</div>
+      `;
+
+      if (c.warningNonRested) {
+        restHTML = `<span class="pill non-rested">${t.pillNonRested}</span><div class="sub-note">${zoneLabel}</div>`;
+      } else if (c.isResting) {
+        restHTML = `<span class="pill rest">${t.pillRest}</span><div class="sub-note">${zoneLabel}</div>`;
+      } else {
+        restHTML = `<span class="pill max">${t.pillNonRestedFull(Math.round(c.maxRestedPct))}</span><div class="sub-note">${zoneLabel}</div>`;
+      }
+
+      if (c.isFull) {
+        etaHTML = `<span style="color:var(--green);font-weight:600;">${t.etaFull(Math.round(c.maxRestedPct))}</span>`;
+      } else if (c.warningNonRested) {
+        etaHTML = `
+          <div style="color:#ff7b72;font-weight:600;">${formatDuration(c.etaSeconds)} (1x)</div>
+          <div class="warn-note">${t.etaInn(formatDuration(c.etaRestedSeconds))}</div>
+        `;
+      } else {
+        etaHTML = `
+          <div style="font-weight:600;">${formatDuration(c.etaSeconds)}</div>
+          <div class="sub-note">${t.etaFullAt(formatDate(c.fullAt))}</div>
+        `;
+      }
+    }
+
+    return `
+      <tr class="${c.warningNonRested ? "warn-row" : ""}">
+        <td>
+          <div class="char-name" style="color:${color}">${c.name}</div>
+        </td>
+        <td><strong>${c.level}</strong></td>
+        <td>${barHTML}</td>
+        <td><div class="rank-num ${rankClass}">${c.wellRestedRank}</div></td>
+        <td>${restHTML}</td>
+        <td>${etaHTML}</td>
+        <td><div class="sub-note">${formatDate(c.lastSeen)}</div></td>
+        <td><div class="sub-note" style="color:var(--text);">${formatPlayedTime(c.totalTimePlayed)}</div></td>
+      </tr>
+    `;
+  }).join("");
+}
+
+document.getElementById("parseBtn").addEventListener("click", () => {
+  try {
+    loadRawText(document.getElementById("pasteInput").value);
+  } catch (err) {
+    alert(tr().errParse(err.message));
+  }
+});
+
+document.getElementById("luaFileInput").addEventListener("change", e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try { loadRawText(ev.target.result); }
+    catch (err) { alert(tr().errParse(err.message)); }
+  };
+  reader.readAsText(file, "utf-8");
+});
+
+const dropZone = document.getElementById("dropZone");
+dropZone.addEventListener("dragover", e => { e.preventDefault(); dropZone.classList.add("dragover"); });
+dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+dropZone.addEventListener("drop", e => {
+  e.preventDefault();
+  dropZone.classList.remove("dragover");
+  const file = e.dataTransfer.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try { loadRawText(ev.target.result); }
+    catch (err) { alert(tr().errParse(err.message)); }
+  };
+  reader.readAsText(file, "utf-8");
+});
+
+document.getElementById("demoBtn").addEventListener("click", () => {
+  const now = Math.floor(Date.now() / 1000);
+  rawData = {
+    maxLevel: 60,
+    characters: [
+      { key: "霜语法师", name: "霜语法师", class: "MAGE", level: 44, xp: 42000, xpMax: 112000, restedXP: 98000, wellRestedRank: 5, totalTimePlayed: 158400, isResting: true, isMaxLevel: false, zone: "暴风城", subZone: "贸易区", lastSeen: now - 3600 * 14 },
+      { key: "野性小德", name: "野性小德", class: "DRUID", level: 37, xp: 15000, xpMax: 78000, restedXP: 18000, wellRestedRank: 2, totalTimePlayed: 74100, isResting: false, isMaxLevel: false, zone: "荆棘谷", subZone: "库尔森的营地", lastSeen: now - 3600 * 10 },
+      { key: "圣光骑士", name: "圣光骑士", class: "PALADIN", level: 52, xp: 81000, xpMax: 155000, restedXP: 232500, wellRestedRank: 0, totalTimePlayed: 312900, isResting: true, isMaxLevel: false, zone: "铁炉堡", subZone: "平民区", lastSeen: now - 3600 * 48 },
+      { key: "暗影刺客", name: "暗影刺客", class: "ROGUE", level: 60, xp: 0, xpMax: 1, restedXP: 0, wellRestedRank: 5, totalTimePlayed: 892200, isResting: true, isMaxLevel: true, zone: "奥格瑞玛", subZone: "力量谷", lastSeen: now - 3600 * 2 }
+    ]
+  };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(rawData));
+  render();
+});
+
+document.getElementById("clearBtn").addEventListener("click", () => {
+  rawData = { maxLevel: 60, characters: [] };
+  localStorage.removeItem(STORAGE_KEY);
+  document.getElementById("pasteInput").value = "";
+  render();
+});
+
+["searchInput", "sortSelect", "onlyWarnCheck", "hideMaxCheck"].forEach(id => {
+  document.getElementById(id).addEventListener("input", render);
+  document.getElementById(id).addEventListener("change", render);
+});
+
+document.getElementById("langSelect").addEventListener("change", e => {
+  currentLang = e.target.value;
+  localStorage.setItem(LANG_STORAGE_KEY, currentLang);
+  applyStaticI18N();
+  render();
+});
+
+const saved = localStorage.getItem(STORAGE_KEY);
+if (saved) {
+  try { rawData = JSON.parse(saved); } catch (_) {}
+}
+applyStaticI18N();
+render();
+setInterval(render, 30000);
+</script>
+</body>
+</html>
